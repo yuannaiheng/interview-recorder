@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' file: blob:; img-src 'self' data:;"
+    />
+    <title>面试录音助手</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">声</div>
+          <div>
+            <strong>面试录音助手</strong>
+            <span>本地录音 · 本地转写</span>
+          </div>
+        </div>
+
+        <button id="newRecordingButton" class="primary full">＋ 新建录音</button>
+
+        <nav>
+          <button class="nav-item active" data-page="list">
+            <span>▤</span>全部录音
+            <b id="recordingCount">0</b>
+          </button>
+        </nav>
+
+        <div class="privacy-card">
+          <span class="status-dot"></span>
+          <div>
+            <strong>文件保存在本机</strong>
+            <p>默认目录：文档/面试录音助手</p>
+          </div>
+        </div>
+        <button id="openFolderButton" class="text-button">打开数据文件夹</button>
+      </aside>
+
+      <main>
+        <header>
+          <div>
+            <p class="eyebrow">INTERVIEW ARCHIVE</p>
+            <h1 id="pageTitle">我的面试记录</h1>
+          </div>
+          <div class="header-badge">FunASR 本地模型</div>
+        </header>
+
+        <section id="listPage" class="page">
+          <div class="list-toolbar">
+            <div class="search-wrap">
+              <span>⌕</span>
+              <input id="searchInput" type="search" placeholder="搜索面试名称或转写内容" />
+            </div>
+          </div>
+          <div id="emptyState" class="empty-state hidden">
+            <div class="empty-icon">◉</div>
+            <h2>还没有面试录音</h2>
+            <p>开始第一场录音，结束后将自动用本地 FunASR 转写。</p>
+            <button class="primary start-empty">开始录音</button>
+          </div>
+          <div id="interviewList" class="interview-list"></div>
+        </section>
+
+        <section id="detailPage" class="page hidden">
+          <button id="backButton" class="back-button">← 返回全部录音</button>
+          <div id="detailContent"></div>
+        </section>
+      </main>
+    </div>
+
+    <div id="setupOverlay" class="setup-overlay hidden">
+      <div class="setup-card">
+        <div class="setup-mark">声</div>
+        <p class="eyebrow">FIRST-TIME SETUP</p>
+        <h2>正在准备本地转写环境</h2>
+        <p id="setupMessage" class="setup-message">正在检查电脑环境…</p>
+        <div class="setup-progress"><i id="setupProgress"></i></div>
+        <div class="setup-percent"><span id="setupPercent">0%</span></div>
+        <div class="setup-info">
+          <strong>只需安装一次</strong>
+          <p>将下载隔离的 Python、FunASR、CPU 推理引擎和中文模型，实际占用约 3.5 GB，建议至少预留 5 GB 可用空间。安装完成后可以断网录音与转写。</p>
+        </div>
+        <button id="retrySetupButton" class="primary hidden">重新安装</button>
+      </div>
+    </div>
+
+    <div id="recordingModal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card recorder-card">
+        <button id="closeModalButton" class="close-button" aria-label="关闭">×</button>
+        <p class="eyebrow">DUAL TRACK RECORDING</p>
+        <input id="recordingTitle" class="title-input" placeholder="为这场面试命名" />
+        <div id="timer" class="timer">00:00:00</div>
+        <div id="recordingStatus" class="recording-status">
+          <span class="recording-pulse"></span><span>准备开始</span>
+        </div>
+
+        <div class="meters">
+          <div class="meter-card">
+            <div class="meter-head"><strong>我的麦克风</strong><span id="micLevelText">0%</span></div>
+            <div class="meter"><i id="micMeter"></i></div>
+            <small>将标记为「我」</small>
+          </div>
+          <div class="meter-card">
+            <div class="meter-head"><strong>系统声音</strong><span id="systemLevelText">0%</span></div>
+            <div class="meter system"><i id="systemMeter"></i></div>
+            <small>将标记为「面试官」</small>
+          </div>
+        </div>
+
+        <div id="permissionHint" class="permission-hint">
+          开始前请关闭扬声器监听，推荐佩戴耳机，避免声音串轨。
+        </div>
+
+        <div class="recorder-actions">
+          <button id="startButton" class="primary large">● 开始录音</button>
+          <button id="pauseButton" class="secondary large hidden">Ⅱ 暂停</button>
+          <button id="stopButton" class="danger large hidden">■ 结束并转写</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+    <script src="./renderer.js"></script>
+  </body>
+</html>

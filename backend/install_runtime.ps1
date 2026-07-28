@@ -1,0 +1,194 @@
+param(
+    [Parameter(Mandatory = $true)][string]$RuntimeRoot,
+    [Parameter(Mandatory = $true)][string]$BackendRoot,
+    [Parameter(Mandatory = $true)][string]$StatePath,
+    [Parameter(Mandatory = $true)][string]$ModelsPath
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+
+function Write-State {
+    param(
+        [int]$Progress,
+        [string]$Message,
+        [string]$Status = "running",
+        [string]$ErrorMessage = ""
+    )
+    $value = @{
+        status = $Status
+        progress = $Progress
+        message = $Message
+        pid = $PID
+        updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    }
+    if ($ErrorMessage) { $value.error = $ErrorMessage }
+    $json = $value | ConvertTo-Json
+    $temporary = "$StatePath.tmp"
+    [IO.File]::WriteAllText($temporary, $json, $utf8)
+    Move-Item -LiteralPath $temporary -Destination $StatePath -Force
+    Write-Output "[$Progress%] $Message"
+}
+
+function Find-Python311 {
+    param([string]$PreferredPath)
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $candidates.Add($PreferredPath)
+    $candidates.Add((Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"))
+    if ($env:ProgramFiles) {
+        $candidates.Add((Join-Path $env:ProgramFiles "Python311\python.exe"))
+    }
+    try {
+        $registryPath = (Get-Item "HKCU:\Software\Python\PythonCore\3.11\InstallPath").GetValue("")
+        if ($registryPath) { $candidates.Add((Join-Path $registryPath "python.exe")) }
+    } catch {}
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) {
+            try {
+                $version = & $candidate -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
+                if ($LASTEXITCODE -eq 0 -and $version.Trim() -eq "3.11") { return $candidate }
+            } catch {}
+        }
+    }
+    return $null
+}
+
+function Invoke-PipInstall {
+    param(
+        [string]$PythonPath,
+        [string[]]$Arguments,
+        [string]$FailureMessage
+    )
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & $PythonPath -m pip install --disable-pip-version-check --retries 10 --timeout 60 @Arguments
+        if ($LASTEXITCODE -eq 0) { return }
+        Write-Output "pip attempt $attempt failed; retrying..."
+        Start-Sleep -Seconds 3
+    }
+    # A connection can fail after pip has already installed every requested
+    # package. Re-check against the local environment before reporting failure.
+    & $PythonPath -m pip install --disable-pip-version-check --no-index @Arguments
+    if ($LASTEXITCODE -eq 0) { return }
+    throw $FailureMessage
+}
+
+function Invoke-ModelDownload {
+    param(
+        [string]$PythonPath,
+        [string]$ScriptPath,
+        [string]$Destination,
+        [string]$ProgressState
+    )
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $stdout = Join-Path $RuntimeRoot "model-download.stdout.log"
+        $stderr = Join-Path $RuntimeRoot "model-download.stderr.log"
+        $process = Start-Process `
+            -FilePath $PythonPath `
+            -ArgumentList @($ScriptPath, "--models-path", $Destination, "--state", $ProgressState) `
+            -PassThru `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $stdout `
+            -RedirectStandardError $stderr
+        $lastSize = -1
+        $lastProgress = [DateTime]::UtcNow
+        while (-not $process.HasExited) {
+            Start-Sleep -Seconds 10
+            $currentSize = (Get-ChildItem -LiteralPath $Destination -Recurse -File -ErrorAction SilentlyContinue |
+                Measure-Object -Property Length -Sum).Sum
+            if ($null -eq $currentSize) { $currentSize = 0 }
+            if ($currentSize -ne $lastSize) {
+                $lastSize = $currentSize
+                $lastProgress = [DateTime]::UtcNow
+            } elseif (([DateTime]::UtcNow - $lastProgress).TotalSeconds -ge 300) {
+                Write-State 70 "MODEL_DOWNLOAD_STALLED"
+                & taskkill.exe /PID $process.Id /T /F | Out-Null
+                $process.WaitForExit()
+                break
+            }
+            $process.Refresh()
+        }
+        $readyMarker = Join-Path $Destination "models-ready.json"
+        if (Test-Path $readyMarker) { return }
+        if ($process.HasExited -and $process.ExitCode -eq 0) { return }
+        Write-State 70 "RETRYING_MODEL_DOWNLOAD"
+        Write-Output "model download attempt $attempt failed; retrying..."
+        Start-Sleep -Seconds 5
+    }
+    throw "Failed to download or validate speech models"
+}
+
+try {
+    New-Item -ItemType Directory -Path $RuntimeRoot -Force | Out-Null
+    New-Item -ItemType Directory -Path $ModelsPath -Force | Out-Null
+    Write-State 2 "PREPARING_DIRECTORIES"
+
+    $pythonRoot = Join-Path $RuntimeRoot "python"
+    $preferredPython = Join-Path $pythonRoot "python.exe"
+    $pythonExe = Find-Python311 $preferredPython
+    if (-not $pythonExe) {
+        Write-State 5 "DOWNLOADING_PYTHON"
+        $installer = Join-Path $RuntimeRoot "python-installer.exe"
+        Invoke-WebRequest `
+            -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe" `
+            -OutFile $installer `
+            -UseBasicParsing
+        Write-State 12 "INSTALLING_PYTHON"
+        $arguments = @(
+            "/quiet",
+            "InstallAllUsers=0",
+            "Include_launcher=0",
+            "Include_test=0",
+            "Include_doc=0",
+            "Include_tcltk=0",
+            "PrependPath=0",
+            "Shortcuts=0",
+            "Include_pip=1",
+            "TargetDir=`"$pythonRoot`""
+        )
+        $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+        $pythonExe = Find-Python311 $preferredPython
+        if ($process.ExitCode -ne 0 -or -not $pythonExe) {
+            throw "Python installation failed with exit code $($process.ExitCode)"
+        }
+        Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+    }
+
+    $venvRoot = Join-Path $RuntimeRoot ".venv"
+    $venvPython = Join-Path $venvRoot "Scripts\python.exe"
+    if (-not (Test-Path $venvPython)) {
+        Write-State 18 "CREATING_VIRTUAL_ENV"
+        & $pythonExe -m venv $venvRoot
+        if ($LASTEXITCODE -ne 0) { throw "Failed to create Python virtual environment" }
+    }
+
+    Write-State 24 "INSTALLING_CPU_ENGINE"
+    Invoke-PipInstall $venvPython @("--upgrade", "pip") "Failed to upgrade pip"
+    Invoke-PipInstall `
+        $venvPython `
+        @("torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cpu") `
+        "Failed to install PyTorch CPU runtime"
+
+    Write-State 48 "INSTALLING_FUNASR"
+    Invoke-PipInstall `
+        $venvPython `
+        @("-r", (Join-Path $BackendRoot "requirements.txt")) `
+        "Failed to install FunASR dependencies"
+
+    Write-State 68 "DOWNLOADING_MODELS"
+    $env:MODELSCOPE_CACHE = $ModelsPath
+    $modelsMarker = Join-Path $ModelsPath "models-ready.json"
+    if (-not (Test-Path $modelsMarker)) {
+        Invoke-ModelDownload `
+            $venvPython `
+            (Join-Path $BackendRoot "download_models.py") `
+            $ModelsPath `
+            $StatePath
+    }
+
+    Write-State 100 "RUNTIME_READY" "completed"
+} catch {
+    Write-State 0 "INSTALL_FAILED" "failed" $_.Exception.Message
+    Write-Error $_
+    exit 1
+}

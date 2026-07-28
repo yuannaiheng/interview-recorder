@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+.models/
+release/
+dist/
+*.log
+__pycache__/
+*.pyc
+.image-tools/
+.runtime-state.json
+.runtime-install.log
+assets/app-icon-source.png
+.package-smoke/
+.fresh-install-test/
+.git-codex-backup/
