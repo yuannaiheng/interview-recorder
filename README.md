@@ -1,3 +1,15 @@
+# 写在前面
+
+这是我利用开源的FunASR做的一款专门服务于线上面试场景的录音和语音转写小工具，适配于Windows系统。
+具体识别原理是：电脑网页出来的声音默认是面试官的说话音轨，电脑麦克风输入的声音默认是面设者自己，把这两条音轨分别做语音转文字的识别，然后再合并。工具支持新建面试录音，查看过往录音列表，查看录音详情，查看录音转写过程。
+首次安装后需要联网下载FunASR到本地，文件挺大的，需要耐心等待一下。后面再使用的时候就不需要联网了，可以实现离线语音转写文字。
+<img width="1788" height="1194" alt="huiyizhuanxie" src="https://github.com/user-attachments/assets/80b79958-ce16-44a9-9ed8-ea549fa00184" />
+<img width="1811" height="1221" alt="huiyizhuanxie2" src="https://github.com/user-attachments/assets/41509280-051e-402e-9c5d-a0810b9739d6" />
+<img width="1797" height="1208" alt="huiyizhuanxie3" src="https://github.com/user-attachments/assets/2beeed9d-568f-4868-ac36-772703a208a2" />
+
+
+
+
 # 面试录音助手
 
 Windows 本地双音轨面试录音与 FunASR 转写客户端。
