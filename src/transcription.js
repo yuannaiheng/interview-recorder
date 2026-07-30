@@ -115,6 +115,14 @@ function isProcessRunning(pid) {
   }
 }
 
+function isStaleRunningState(state, staleAfterMs = 10 * 60 * 1000) {
+  if (state?.status !== 'running') return false;
+  if (!Number.isInteger(state.pid) || state.pid <= 0) return true;
+  if (!isProcessRunning(state.pid)) return true;
+  const updatedAt = Number(state.updatedAt || 0) * 1000;
+  return updatedAt > 0 && Date.now() - updatedAt > staleAfterMs;
+}
+
 function startBackgroundTranscription({ appPath, resourcesPath, item, runtime }) {
   const python = runtime?.python || findPython(appPath, resourcesPath);
   const developmentScript = path.join(appPath, 'backend', 'transcribe.py');
@@ -125,7 +133,7 @@ function startBackgroundTranscription({ appPath, resourcesPath, item, runtime })
   const paths = jobPaths(item);
   const current = readJob(item);
 
-  if (current.state?.status === 'running' && isProcessRunning(current.state.pid)) {
+  if (current.state?.status === 'running' && !isStaleRunningState(current.state)) {
     return { started: false, pid: current.state.pid, ...paths };
   }
   if (!python || (python !== 'python' && !fs.existsSync(python))) {
@@ -209,6 +217,7 @@ module.exports = {
   clearJob,
   findPython,
   isProcessRunning,
+  isStaleRunningState,
   jobPaths,
   readJob,
   readLog,

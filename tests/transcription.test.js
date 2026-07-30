@@ -6,10 +6,20 @@ const path = require('node:path');
 const {
   candidatePythonPaths,
   findPython,
+  isStaleRunningState,
   jobPaths,
   readJob,
   startBackgroundTranscription
 } = require('../src/transcription');
+
+test('treats running state without pid as stale', () => {
+  assert.equal(isStaleRunningState({
+    status: 'running',
+    progress: 1,
+    message: 'starting',
+    updatedAt: Date.now() / 1000
+  }), true);
+});
 
 test('rejects a missing packaged Python before spawning', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'missing-python-'));
