@@ -7,7 +7,11 @@ import sys
 import tempfile
 import time
 import traceback
+import wave
 from pathlib import Path
+
+
+CHUNK_SECONDS = int(os.getenv("FUNASR_CHUNK_SECONDS", "180"))
 
 
 def normalize_text(text):
@@ -15,7 +19,7 @@ def normalize_text(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def timestamps_to_segments(result, speaker):
+def timestamps_to_segments(result, speaker, offset=0.0):
     if not result:
         return []
     item = result[0] if isinstance(result, list) else result
@@ -23,7 +27,7 @@ def timestamps_to_segments(result, speaker):
     timestamps = item.get("timestamp") or item.get("timestamps") or []
 
     if not timestamps:
-        return [{"start": 0.0, "end": 0.0, "speaker": speaker, "text": text}] if text else []
+        return [{"start": offset, "end": offset, "speaker": speaker, "text": text}] if text else []
 
     words = []
     plain_tokens = re.findall(r"[\u4e00-\u9fff]|[A-Za-z0-9][A-Za-z0-9._+#/-]*|[，。！？；：,.!?;:]", text)
@@ -32,8 +36,8 @@ def timestamps_to_segments(result, speaker):
             continue
         token = plain_tokens[index] if index < len(plain_tokens) else ""
         words.append({
-            "start": float(stamp[0]) / 1000,
-            "end": float(stamp[1]) / 1000,
+            "start": offset + float(stamp[0]) / 1000,
+            "end": offset + float(stamp[1]) / 1000,
             "text": token,
         })
 
@@ -51,7 +55,7 @@ def timestamps_to_segments(result, speaker):
             current["end"] = word["end"]
             current["text"] += word["text"]
 
-        sentence_end = bool(re.search(r"[。！？.!?]$", word["text"]))
+        sentence_end = bool(re.search(r"[。！？!?]$", word["text"]))
         too_long = current["end"] - current["start"] >= 18
         if sentence_end or too_long:
             current["text"] = current["text"].strip()
@@ -64,8 +68,8 @@ def timestamps_to_segments(result, speaker):
         segments.append(current)
 
     if not segments and text:
-        end = float(timestamps[-1][1]) / 1000 if timestamps else 0.0
-        segments.append({"start": 0.0, "end": end, "speaker": speaker, "text": text})
+        end = offset + (float(timestamps[-1][1]) / 1000 if timestamps else 0.0)
+        segments.append({"start": offset, "end": end, "speaker": speaker, "text": text})
     return segments
 
 
@@ -97,14 +101,47 @@ def convert_to_wav(source, destination):
         raise RuntimeError(f"音频转换失败：{completed.stderr[-800:]}")
 
 
+def split_wav(source, chunk_directory, chunk_seconds=CHUNK_SECONDS):
+    chunks = []
+    with wave.open(str(source), "rb") as reader:
+        params = reader.getparams()
+        rate = reader.getframerate()
+        frames_per_chunk = max(1, int(rate * chunk_seconds))
+        index = 0
+        while True:
+            frames = reader.readframes(frames_per_chunk)
+            if not frames:
+                break
+            chunk_path = Path(chunk_directory) / f"{Path(source).stem}-{index:04d}.wav"
+            with wave.open(str(chunk_path), "wb") as writer:
+                writer.setparams(params)
+                writer.writeframes(frames)
+            chunks.append((chunk_path, index * chunk_seconds))
+            index += 1
+    return chunks
+
+
+def transcribe_chunks(model, chunks, speaker, progress, start_progress, end_progress, label):
+    segments = []
+    total = max(1, len(chunks))
+    for index, (chunk_path, offset) in enumerate(chunks, start=1):
+        step_progress = start_progress + int((end_progress - start_progress) * (index - 1) / total)
+        progress(step_progress, f"{label}（{index}/{total}）")
+        result = model.generate(
+            input=str(chunk_path),
+            batch_size_s=60,
+            hotword=os.getenv("FUNASR_HOTWORDS", ""),
+        )
+        segments.extend(timestamps_to_segments(result, speaker, offset=offset))
+    progress(end_progress, f"{label}完成")
+    return segments
+
+
 def atomic_write_json(file_path, value):
     destination = Path(file_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(destination)
 
 
@@ -126,14 +163,7 @@ def create_progress_writer(state_path):
             or history[-1].get("message") != message
             or history[-1].get("status") != status
         ):
-            history.append(
-                {
-                    "time": now,
-                    "progress": progress,
-                    "message": message,
-                    "status": status,
-                }
-            )
+            history.append({"time": now, "progress": progress, "message": message, "status": status})
         atomic_write_json(
             state_path,
             {
@@ -167,14 +197,8 @@ def resolve_models():
         / "iic--speech_paraformer-large-vad-punc_asr_nat-zh-cn-16k-common-vocab8404-pytorch"
         / "snapshots"
         / "master",
-        "vad": model_root
-        / "iic--speech_fsmn_vad_zh-cn-16k-common-pytorch"
-        / "snapshots"
-        / "master",
-        "punc": model_root
-        / "iic--punc_ct-transformer_cn-en-common-vocab471067-large"
-        / "snapshots"
-        / "master",
+        "vad": model_root / "iic--speech_fsmn_vad_zh-cn-16k-common-pytorch" / "snapshots" / "master",
+        "punc": model_root / "iic--punc_ct-transformer_cn-en-common-vocab471067-large" / "snapshots" / "master",
     }
     if all((value / "model.pt").exists() for value in candidates.values()):
         return str(candidates["asr"]), str(candidates["vad"]), str(candidates["punc"]), True
@@ -199,13 +223,14 @@ def main():
     try:
         from funasr import AutoModel
     except ImportError:
-        print("FunASR 未安装，请先运行 setup-funasr.ps1。", file=sys.stderr)
-        progress(0, "FunASR 未安装", status="failed", error="FunASR 未安装，请先运行 setup-funasr.ps1。")
+        message = "FunASR 未安装，请先完成本地转写环境安装。"
+        print(message, file=sys.stderr)
+        progress(0, "FunASR 未安装", status="failed", error=message)
         return 2
 
     try:
         progress(3, "后台任务已启动")
-        print("首次使用会自动下载本地模型，请保持网络连接。", flush=True)
+        print("正在使用本地 FunASR 模型。", flush=True)
         asr_model, vad_model, punc_model, offline = resolve_models()
         model_name = "paraformer-zh-local" if offline else asr_model
         progress(10, "正在加载 FunASR 模型")
@@ -218,31 +243,27 @@ def main():
         )
 
         with tempfile.TemporaryDirectory(prefix="interview-audio-") as temporary_directory:
-            microphone_wav = Path(temporary_directory) / "microphone.wav"
-            system_wav = Path(temporary_directory) / "system.wav"
+            temporary_path = Path(temporary_directory)
+            microphone_wav = temporary_path / "microphone.wav"
+            system_wav = temporary_path / "system.wav"
             progress(45, "正在准备双音轨音频")
-            print("正在准备双音轨音频…", flush=True)
+            print("正在准备双音轨音频...", flush=True)
             convert_to_wav(args.microphone, microphone_wav)
             convert_to_wav(args.system, system_wav)
 
-            progress(55, "正在识别麦克风音轨")
-            print("正在识别麦克风音轨…", flush=True)
-            microphone_result = model.generate(
-                input=str(microphone_wav),
-                batch_size_s=300,
-                hotword=os.getenv("FUNASR_HOTWORDS", ""),
+            microphone_chunks = split_wav(microphone_wav, temporary_path)
+            system_chunks = split_wav(system_wav, temporary_path)
+
+            print("正在识别麦克风音轨...", flush=True)
+            microphone_segments = transcribe_chunks(
+                model, microphone_chunks, "我", progress, 55, 75, "正在识别麦克风音轨"
             )
-            progress(75, "正在识别系统声音音轨")
-            print("正在识别系统声音音轨…", flush=True)
-            system_result = model.generate(
-                input=str(system_wav),
-                batch_size_s=300,
-                hotword=os.getenv("FUNASR_HOTWORDS", ""),
+            print("正在识别系统声音音轨...", flush=True)
+            system_segments = transcribe_chunks(
+                model, system_chunks, "面试官", progress, 76, 90, "正在识别系统声音音轨"
             )
 
         progress(92, "正在合并转写结果")
-        microphone_segments = timestamps_to_segments(microphone_result, "我")
-        system_segments = timestamps_to_segments(system_result, "面试官")
         segments = sorted(
             microphone_segments + system_segments,
             key=lambda segment: (segment["start"], segment["end"]),
@@ -259,10 +280,7 @@ def main():
             "empty": not segments,
             "emptyTracks": empty_tracks,
             "message": "没有声音，暂无转写内容" if not segments else None,
-            "tracks": {
-                "microphone": microphone_segments,
-                "system": system_segments,
-            },
+            "tracks": {"microphone": microphone_segments, "system": system_segments},
         }
         atomic_write_json(args.output, output)
         progress(

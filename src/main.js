@@ -6,6 +6,7 @@ const { InterviewStore } = require('./store');
 const {
   clearJob,
   isProcessRunning,
+  isStaleRunningState,
   readJob,
   readLog,
   startBackgroundTranscription
@@ -91,7 +92,7 @@ function synchronizeItem(item, { recover = false } = {}) {
     return item;
   }
   if (item.status === 'pending' || item.status === 'transcribing') {
-    const running = job.state?.status === 'running' && isProcessRunning(job.state.pid);
+    const running = job.state?.status === 'running' && !isStaleRunningState(job.state);
     if (recover && !running) return transcribe(item.id);
   }
   return item;
