@@ -1,4 +1,5 @@
 import argparse
+import difflib
 import json
 import os
 import re
@@ -17,6 +18,50 @@ CHUNK_SECONDS = int(os.getenv("FUNASR_CHUNK_SECONDS", "180"))
 def normalize_text(text):
     text = re.sub(r"<\|[^>]+\|>", "", text or "")
     return re.sub(r"\s+", " ", text).strip()
+
+
+def simplify_for_duplicate_check(text):
+    value = normalize_text(text).lower()
+    value = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]+", "", value)
+    value = re.sub(r"[嗯啊呃额]+", "", value)
+    return value
+
+
+def text_similarity(left, right):
+    left_value = simplify_for_duplicate_check(left)
+    right_value = simplify_for_duplicate_check(right)
+    if len(left_value) < 8 or len(right_value) < 8:
+        return 0.0
+    return difflib.SequenceMatcher(None, left_value, right_value).ratio()
+
+
+def overlap_ratio(left, right):
+    left_start = float(left.get("start", 0) or 0)
+    left_end = float(left.get("end", left_start) or left_start)
+    right_start = float(right.get("start", 0) or 0)
+    right_end = float(right.get("end", right_start) or right_start)
+    overlap = max(0.0, min(left_end, right_end) - max(left_start, right_start))
+    shorter = max(0.1, min(left_end - left_start, right_end - right_start))
+    return overlap / shorter
+
+
+def remove_cross_track_echoes(microphone_segments, system_segments):
+    filtered_microphone = []
+    removed = []
+    for microphone in microphone_segments:
+        duplicate = None
+        for system in system_segments:
+            start_gap = abs(float(microphone.get("start", 0) or 0) - float(system.get("start", 0) or 0))
+            if start_gap > 3.0 and overlap_ratio(microphone, system) < 0.45:
+                continue
+            if text_similarity(microphone.get("text", ""), system.get("text", "")) >= 0.58:
+                duplicate = system
+                break
+        if duplicate:
+            removed.append(microphone)
+        else:
+            filtered_microphone.append(microphone)
+    return filtered_microphone, removed
 
 
 def timestamps_to_segments(result, speaker, offset=0.0):
@@ -264,6 +309,10 @@ def main():
             )
 
         progress(92, "正在合并转写结果")
+        microphone_segments, suppressed_echo_segments = remove_cross_track_echoes(
+            microphone_segments,
+            system_segments,
+        )
         segments = sorted(
             microphone_segments + system_segments,
             key=lambda segment: (segment["start"], segment["end"]),
@@ -280,6 +329,7 @@ def main():
             "empty": not segments,
             "emptyTracks": empty_tracks,
             "message": "没有声音，暂无转写内容" if not segments else None,
+            "suppressedEchoSegments": len(suppressed_echo_segments),
             "tracks": {"microphone": microphone_segments, "system": system_segments},
         }
         atomic_write_json(args.output, output)

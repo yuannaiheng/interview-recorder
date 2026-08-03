@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const {
   candidatePythonPaths,
   findPython,
@@ -19,6 +20,24 @@ test('treats running state without pid as stale', () => {
     message: 'starting',
     updatedAt: Date.now() / 1000
   }), true);
+});
+
+test('suppresses microphone echo duplicated from the system track', () => {
+  const script = [
+    "import sys",
+    "sys.path.insert(0, 'backend')",
+    "import transcribe",
+    "mic=[{'start':563.69,'end':573.27,'speaker':'\\u6211','text':'\\u55ef\\uff0c\\u5ba2\\u670d\\u55ef\\uff0c\\u90a3\\u8bf4\\u4e00\\u4e0b\\u8fd9\\u4e24\\u4e2a\\u4ea7\\u4ea7\\u54c1\\u4e2a\\u4e2a\\u5728\\u90a3\\u4e2a\\u505a\\u7684\\u4ea7\\u4e4b\\u524d\\uff0c\\u7136\\u540e\\u5bf9\\u5bf9\\u7684\\u5173\\u952e\\u80fd\\u529b\\u7684\\u4e00\\u4e2a\\u8bbe\\u8ba1\\u548c\\u628a\\u63e1\\u662f\\u4ec0\\u4e48\\uff1f'}]",
+    "system=[{'start':563.21,'end':572.59,'speaker':'\\u9762\\u8bd5\\u5b98','text':'\\u5ba2\\u670d\\u55ef\\uff0c\\u90a3\\u4e48\\u8bf4\\u4e00\\u4e0b\\u8fd9\\u4e24\\u4e2a\\u4ea7\\u54c1\\uff0c\\u90a3\\u4e2a\\u4f60\\u5728\\u90a3\\u4e2a\\u505a\\u7684\\u505a\\u4e4b\\u524d\\uff0c\\u7136\\u540e\\u5bf9\\u4ed6\\u5173\\u952e\\u80fd\\u529b\\u7684\\u4e00\\u4e2a\\u8bbe\\u8ba1\\u548c\\u628a\\u63e1\\u662f\\u4ec0\\u4e48\\uff1f'}]",
+    "kept, removed = transcribe.remove_cross_track_echoes(mic, system)",
+    "print(len(kept), len(removed))"
+  ].join('; ');
+  const result = spawnSync('python', ['-c', script], {
+    cwd: path.resolve(__dirname, '..'),
+    encoding: 'utf8'
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '0 1');
 });
 
 test('rejects a missing packaged Python before spawning', () => {
