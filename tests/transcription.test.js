@@ -58,6 +58,31 @@ test('suppresses microphone echo duplicated from the system track', () => {
   assert.equal(result.stdout.trim(), '0 1');
 });
 
+test('suppresses delayed and partial microphone echoes from nearby system speech', () => {
+  const script = [
+    "import sys",
+    "sys.path.insert(0, 'backend')",
+    "import transcribe",
+    "mic=[",
+    "{'start':749.75,'end':752.97,'speaker':'\\u6211','text':'\\u62b1\\u6b49\\u6ca1\\u4e8b\\u6ca1\\u4e8b\\u53ef\\u4ee5\\u542c\\u89c1\\u5417\\uff1f'},",
+    "{'start':756.63,'end':767.04,'speaker':'\\u6211','text':'\\u63a5\\u4e00\\u4e0b\\u8033\\u673a\\uff0c\\u54ce\\uff0c\\u6211\\u8bf4\\u4f60\\u80fd\\u542c\\u5230\\u5417\\uff1f'},",
+    "{'start':869.27,'end':873.71,'speaker':'\\u6211','text':'\\u5463\\uff0c\\u8fd9\\u4e2a\\u4e5f\\u662f\\u884c\\u4e1a\\u5927\\u8d8b\\u52bf\\u5427\\uff0c\\u6211\\u7406\\u89e3\\u6bcf\\u4e2a\\u4eba\\u90fd\\u90fd\\u5f97\\u5b66\\u4e00\\u5b66\\u3002'},",
+    "{'start':873.71,'end':883.71,'speaker':'\\u6211','text':'\\u770b\\u8d77\\u6765\\u55ef\\uff0c\\u6211\\u542c\\u8bf4\\u4e86\\uff0c\\u6211\\u542c\\u8bf4\\u7f8e\\u56e2\\u73b0\\u5728\\u975e\\u5e38\\u91cd\\u89c6AI.\\u55ef\\uff0c\\u5bf9\\uff0c\\u662f\\u7684\\uff0c\\u90a3\\u6211\\u4eec\\u804a\\u4e00\\u4e0b\\u9879\\u76ee\\u7ecf\\u5386\\u5427\\u3002'}]",
+    "system=[",
+    "{'start':751.38,'end':753.56,'speaker':'\\u9762\\u8bd5\\u5b98','text':'\\u62b1\\u6b49\\uff0c\\u53ef\\u4ee5\\u542c\\u89c1\\u5417\\uff1f'},",
+    "{'start':753.56,'end':770.47,'speaker':'\\u9762\\u8bd5\\u5b98','text':'\\u7a0d\\u7b49\\u554a\\uff0c\\u6211\\u63a5\\u4e00\\u4e0b\\u8033\\u673a\\u3002'},",
+    "{'start':867.11,'end':876.85,'speaker':'\\u9762\\u8bd5\\u5b98','text':'\\u55ef\\uff0c\\u6211\\u542c\\u8bf4\\u4e86\\uff0c\\u6211\\u542c\\u8bf4\\u7f8e\\u56e2\\u73b0\\u5728\\u975e\\u5e38\\u91cd\\u89c6AI.\\u597d\\u7684\\uff0c\\u884c\\uff0c\\u90a3\\u6211\\u4eec\\u804a\\u4e00\\u4e0b\\u9879\\u76ee\\u7ecf\\u5386\\u5427\\u3002'}]",
+    "kept, removed = transcribe.remove_cross_track_echoes(mic, system)",
+    "print(len(kept), len(removed), [item['start'] for item in kept])"
+  ].join('\n');
+  const result = spawnSync('python', ['-c', script], {
+    cwd: path.resolve(__dirname, '..'),
+    encoding: 'utf8'
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '1 3 [869.27]');
+});
+
 test('rejects a missing packaged Python before spawning', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'missing-python-'));
   const microphonePath = path.join(directory, 'microphone.webm');

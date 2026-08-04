@@ -35,6 +35,16 @@ def text_similarity(left, right):
     return difflib.SequenceMatcher(None, left_value, right_value).ratio()
 
 
+def containment_similarity(left, right):
+    left_value = simplify_for_duplicate_check(left)
+    right_value = simplify_for_duplicate_check(right)
+    if len(left_value) < 4 or len(right_value) < 4:
+        return 0.0
+    matcher = difflib.SequenceMatcher(None, left_value, right_value)
+    common = sum(block.size for block in matcher.get_matching_blocks())
+    return common / max(1, min(len(left_value), len(right_value)))
+
+
 def overlap_ratio(left, right):
     left_start = float(left.get("start", 0) or 0)
     left_end = float(left.get("end", left_start) or left_start)
@@ -52,9 +62,11 @@ def remove_cross_track_echoes(microphone_segments, system_segments):
         duplicate = None
         for system in system_segments:
             start_gap = abs(float(microphone.get("start", 0) or 0) - float(system.get("start", 0) or 0))
-            if start_gap > 3.0 and overlap_ratio(microphone, system) < 0.45:
+            if start_gap > 8.0 and overlap_ratio(microphone, system) < 0.2:
                 continue
-            if text_similarity(microphone.get("text", ""), system.get("text", "")) >= 0.58:
+            similarity = text_similarity(microphone.get("text", ""), system.get("text", ""))
+            containment = containment_similarity(microphone.get("text", ""), system.get("text", ""))
+            if similarity >= 0.58 or containment >= 0.62:
                 duplicate = system
                 break
         if duplicate:
