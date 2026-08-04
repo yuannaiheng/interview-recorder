@@ -55,6 +55,18 @@ def overlap_ratio(left, right):
     return overlap / shorter
 
 
+def interval_gap(left, right):
+    left_start = float(left.get("start", 0) or 0)
+    left_end = float(left.get("end", left_start) or left_start)
+    right_start = float(right.get("start", 0) or 0)
+    right_end = float(right.get("end", right_start) or right_start)
+    if left_end < right_start:
+        return right_start - left_end
+    if right_end < left_start:
+        return left_start - right_end
+    return 0.0
+
+
 def remove_cross_track_echoes(microphone_segments, system_segments):
     filtered_microphone = []
     removed = []
@@ -62,7 +74,8 @@ def remove_cross_track_echoes(microphone_segments, system_segments):
         duplicate = None
         for system in system_segments:
             start_gap = abs(float(microphone.get("start", 0) or 0) - float(system.get("start", 0) or 0))
-            if start_gap > 8.0 and overlap_ratio(microphone, system) < 0.2:
+            nearby = min(start_gap, interval_gap(microphone, system))
+            if nearby > 12.0 and overlap_ratio(microphone, system) < 0.2:
                 continue
             similarity = text_similarity(microphone.get("text", ""), system.get("text", ""))
             containment = containment_similarity(microphone.get("text", ""), system.get("text", ""))
