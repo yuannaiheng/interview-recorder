@@ -6,6 +6,7 @@ const { InterviewStore } = require('./store');
 const {
   clearJob,
   isProcessRunning,
+  isRecoverableStartupFailure,
   isStaleRunningState,
   readJob,
   readLog,
@@ -83,6 +84,7 @@ function synchronizeItem(item, { recover = false } = {}) {
     return item;
   }
   if (job.state?.status === 'failed') {
+    if (recover && isRecoverableStartupFailure(job.state)) return transcribe(item.id, { force: true });
     if (item.status !== 'failed' || item.error !== job.state.error) {
       return store.update(item.id, {
         status: 'failed',

@@ -123,6 +123,12 @@ function isStaleRunningState(state, staleAfterMs = 10 * 60 * 1000) {
   return updatedAt > 0 && Date.now() - updatedAt > staleAfterMs;
 }
 
+function isRecoverableStartupFailure(state) {
+  if (state?.status !== 'failed') return false;
+  const error = String(state.error || '');
+  return /ENOENT|Python|python\.exe|FunASR 环境尚未安装|本地转写环境尚未安装/.test(error);
+}
+
 function startBackgroundTranscription({ appPath, resourcesPath, item, runtime }) {
   const python = runtime?.python || findPython(appPath, resourcesPath);
   const developmentScript = path.join(appPath, 'backend', 'transcribe.py');
@@ -217,6 +223,7 @@ module.exports = {
   clearJob,
   findPython,
   isProcessRunning,
+  isRecoverableStartupFailure,
   isStaleRunningState,
   jobPaths,
   readJob,

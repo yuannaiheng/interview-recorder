@@ -33,6 +33,28 @@ test('packaged runtime becomes ready only after Python and model marker exist', 
   assert.equal(getRuntimeStatus(paths).ready, true);
 });
 
+test('packaged runtime is not ready when virtualenv base Python is missing', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-broken-venv-'));
+  const paths = runtimePaths({
+    appPath: 'C:\\app',
+    resourcesPath: 'C:\\resources',
+    userDataPath,
+    homePath: userDataPath,
+    packaged: true
+  });
+  fs.mkdirSync(path.dirname(paths.python), { recursive: true });
+  fs.mkdirSync(paths.models, { recursive: true });
+  fs.writeFileSync(paths.python, '');
+  fs.writeFileSync(
+    path.join(paths.root, '.venv', 'pyvenv.cfg'),
+    'home = C:\\missing-python\nexecutable = C:\\missing-python\\python.exe\n'
+  );
+  fs.writeFileSync(path.join(paths.models, 'models-ready.json'), '{}');
+
+  assert.equal(getRuntimeStatus(paths).ready, false);
+  assert.equal(getRuntimeStatus(paths).status, 'broken');
+});
+
 test('stale running installer state is reported as interrupted', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-interrupted-'));
   const paths = runtimePaths({

@@ -64,6 +64,17 @@ function localizeRuntimeMessage(message) {
   return runtimeMessages[message] || message;
 }
 
+function isVirtualEnvBaseAvailable(pythonPath) {
+  const configPath = path.join(path.dirname(path.dirname(pythonPath)), 'pyvenv.cfg');
+  if (!fs.existsSync(configPath)) return true;
+  const config = fs.readFileSync(configPath, 'utf8');
+  const executable = config.match(/^executable\s*=\s*(.+)$/mi)?.[1]?.trim();
+  const home = config.match(/^home\s*=\s*(.+)$/mi)?.[1]?.trim();
+  if (executable) return fs.existsSync(executable);
+  if (home) return fs.existsSync(path.join(home, 'python.exe'));
+  return true;
+}
+
 function runtimePaths({ appPath, resourcesPath, userDataPath, homePath, packaged }) {
   if (!packaged) {
     return {
@@ -90,8 +101,21 @@ function runtimePaths({ appPath, resourcesPath, userDataPath, homePath, packaged
 
 function getRuntimeStatus(paths) {
   const state = readJson(paths.state);
+  const pythonExists = fs.existsSync(paths.python);
+  const baseAvailable = pythonExists && isVirtualEnvBaseAvailable(paths.python);
   const ready = fs.existsSync(paths.python)
+    && baseAvailable
     && (paths.development || fs.existsSync(path.join(paths.models, 'models-ready.json')));
+  if (pythonExists && !baseAvailable) {
+    return {
+      ready: false,
+      status: 'broken',
+      progress: state?.progress || 0,
+      message: '本地 Python 环境不完整，需要重新安装',
+      error: '虚拟环境依赖的基础 Python 不存在',
+      paths
+    };
+  }
   if (ready) {
     return {
       ready: true,

@@ -7,6 +7,7 @@ const { spawnSync } = require('node:child_process');
 const {
   candidatePythonPaths,
   findPython,
+  isRecoverableStartupFailure,
   isStaleRunningState,
   jobPaths,
   readJob,
@@ -20,6 +21,23 @@ test('treats running state without pid as stale', () => {
     message: 'starting',
     updatedAt: Date.now() / 1000
   }), true);
+});
+
+test('treats missing local Python startup failure as recoverable', () => {
+  assert.equal(
+    isRecoverableStartupFailure({
+      status: 'failed',
+      error: '无法启动本地转写进程：spawn C:\\Users\\choubao\\.interview-recorder\\runtime\\.venv\\Scripts\\python.exe ENOENT'
+    }),
+    true
+  );
+  assert.equal(
+    isRecoverableStartupFailure({
+      status: 'failed',
+      error: '音频转换失败：Invalid data found when processing input'
+    }),
+    false
+  );
 });
 
 test('suppresses microphone echo duplicated from the system track', () => {
