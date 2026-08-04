@@ -16,7 +16,7 @@ class InterviewStore {
 
   read() {
     try {
-      return JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
+      return JSON.parse(fs.readFileSync(this.indexPath, 'utf8').replace(/^\uFEFF/, ''));
     } catch {
       return [];
     }
@@ -87,4 +87,3 @@ class InterviewStore {
 }
 
 module.exports = { InterviewStore };
-

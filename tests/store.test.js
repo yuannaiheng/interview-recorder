@@ -23,3 +23,13 @@ test('creates, lists, updates, and deletes an interview', () => {
   assert.equal(store.list().length, 0);
 });
 
+test('reads an interview index that starts with a UTF-8 BOM', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'interview-store-bom-'));
+  const indexPath = path.join(directory, 'interviews.json');
+  fs.writeFileSync(indexPath, '\uFEFF[{"id":"bom-record","createdAt":"2026-08-04T00:00:00.000Z"}]', 'utf8');
+
+  const store = new InterviewStore(directory);
+
+  assert.equal(store.list().length, 1);
+  assert.equal(store.get('bom-record').id, 'bom-record');
+});
