@@ -70,6 +70,8 @@ function isVirtualEnvBaseAvailable(pythonPath) {
   const config = fs.readFileSync(configPath, 'utf8');
   const executable = config.match(/^executable\s*=\s*(.+)$/mi)?.[1]?.trim();
   const home = config.match(/^home\s*=\s*(.+)$/mi)?.[1]?.trim();
+  const configuredBase = executable || home || '';
+  if (/\.fresh-install-test/i.test(configuredBase)) return false;
   if (executable) return fs.existsSync(executable);
   if (home) return fs.existsSync(path.join(home, 'python.exe'));
   return true;

@@ -55,6 +55,31 @@ test('packaged runtime is not ready when virtualenv base Python is missing', () 
   assert.equal(getRuntimeStatus(paths).status, 'broken');
 });
 
+test('packaged runtime is not ready when virtualenv points at temporary test Python', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-temp-venv-'));
+  const paths = runtimePaths({
+    appPath: 'C:\\app',
+    resourcesPath: 'C:\\resources',
+    userDataPath,
+    homePath: userDataPath,
+    packaged: true
+  });
+  const temporaryPython = path.join(userDataPath, '.fresh-install-test', 'python', 'python.exe');
+  fs.mkdirSync(path.dirname(paths.python), { recursive: true });
+  fs.mkdirSync(path.dirname(temporaryPython), { recursive: true });
+  fs.mkdirSync(paths.models, { recursive: true });
+  fs.writeFileSync(paths.python, '');
+  fs.writeFileSync(temporaryPython, '');
+  fs.writeFileSync(
+    path.join(paths.root, '.venv', 'pyvenv.cfg'),
+    `home = ${path.dirname(temporaryPython)}\nexecutable = ${temporaryPython}\n`
+  );
+  fs.writeFileSync(path.join(paths.models, 'models-ready.json'), '{}');
+
+  assert.equal(getRuntimeStatus(paths).ready, false);
+  assert.equal(getRuntimeStatus(paths).status, 'broken');
+});
+
 test('stale running installer state is reported as interrupted', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-interrupted-'));
   const paths = runtimePaths({

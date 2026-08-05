@@ -44,6 +44,7 @@ function Find-Python311 {
         if ($registryPath) { $candidates.Add((Join-Path $registryPath "python.exe")) }
     } catch {}
     foreach ($candidate in $candidates) {
+        if ($candidate -and $candidate -match "\.fresh-install-test") { continue }
         if ($candidate -and (Test-Path $candidate)) {
             try {
                 $version = & $candidate -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
@@ -52,6 +53,18 @@ function Find-Python311 {
         }
     }
     return $null
+}
+
+function Remove-BrokenPython311Registry {
+    try {
+        $installPathKey = Get-Item "HKCU:\Software\Python\PythonCore\3.11\InstallPath" -ErrorAction Stop
+        $registryPath = $installPathKey.GetValue("")
+        if (-not $registryPath) { return }
+        $registryPython = Join-Path $registryPath "python.exe"
+        if ($registryPath -match "\.fresh-install-test" -or -not (Test-Path $registryPython)) {
+            Remove-Item "HKCU:\Software\Python\PythonCore\3.11" -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
 }
 
 function Invoke-PipInstall {
@@ -118,6 +131,17 @@ function Invoke-ModelDownload {
     throw "Failed to download or validate speech models"
 }
 
+function Test-BrokenVirtualEnv {
+    param([string]$VenvRoot)
+    $configuration = Join-Path $VenvRoot "pyvenv.cfg"
+    if (-not (Test-Path $configuration)) { return $false }
+    $content = Get-Content -LiteralPath $configuration -Raw -ErrorAction SilentlyContinue
+    if ($content -match "\.fresh-install-test") { return $true }
+    $executable = [regex]::Match($content, "(?m)^executable\s*=\s*(.+)$").Groups[1].Value.Trim()
+    if ($executable -and -not (Test-Path $executable)) { return $true }
+    return $false
+}
+
 try {
     New-Item -ItemType Directory -Path $RuntimeRoot -Force | Out-Null
     New-Item -ItemType Directory -Path $ModelsPath -Force | Out-Null
@@ -127,6 +151,7 @@ try {
     $preferredPython = Join-Path $pythonRoot "python.exe"
     $pythonExe = Find-Python311 $preferredPython
     if (-not $pythonExe) {
+        Remove-BrokenPython311Registry
         Write-State 5 "DOWNLOADING_PYTHON"
         $installer = Join-Path $RuntimeRoot "python-installer.exe"
         Invoke-WebRequest `
@@ -156,6 +181,10 @@ try {
 
     $venvRoot = Join-Path $RuntimeRoot ".venv"
     $venvPython = Join-Path $venvRoot "Scripts\python.exe"
+    if ((Test-Path $venvRoot) -and (Test-BrokenVirtualEnv $venvRoot)) {
+        Write-State 16 "REPAIRING_VIRTUAL_ENV"
+        Remove-Item -LiteralPath $venvRoot -Recurse -Force
+    }
     if (-not (Test-Path $venvPython)) {
         Write-State 18 "CREATING_VIRTUAL_ENV"
         & $pythonExe -m venv $venvRoot

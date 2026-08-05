@@ -1,6 +1,6 @@
 {
   "name": "interview-recorder",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Windows 本地双音轨面试录音与 FunASR 转写客户端",
   "author": "Interview Recorder contributors",
   "license": "MIT",
