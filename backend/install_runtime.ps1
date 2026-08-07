@@ -67,6 +67,32 @@ function Remove-BrokenPython311Registry {
     } catch {}
 }
 
+function Install-PortablePython311 {
+    param(
+        [string]$Destination,
+        [string]$PythonPath
+    )
+    $package = Join-Path $RuntimeRoot "python.3.11.9.zip"
+    $extractRoot = Join-Path $RuntimeRoot "python-nuget"
+    Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Invoke-WebRequest `
+        -Uri "https://www.nuget.org/api/v2/package/python/3.11.9" `
+        -OutFile $package `
+        -UseBasicParsing
+    Expand-Archive -LiteralPath $package -DestinationPath $extractRoot -Force
+    $toolsRoot = Join-Path $extractRoot "tools"
+    if (-not (Test-Path (Join-Path $toolsRoot "python.exe"))) {
+        throw "Portable Python package did not contain python.exe"
+    }
+    Move-Item -LiteralPath $toolsRoot -Destination $Destination -Force
+    Remove-Item -LiteralPath $package -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path $PythonPath)) {
+        throw "Portable Python installation did not create python.exe"
+    }
+}
+
 function Invoke-PipInstall {
     param(
         [string]$PythonPath,
@@ -149,6 +175,7 @@ try {
 
     $pythonRoot = Join-Path $RuntimeRoot "python"
     $preferredPython = Join-Path $pythonRoot "python.exe"
+    $dependenciesMarker = Join-Path $RuntimeRoot "dependencies-ready.json"
     $pythonExe = Find-Python311 $preferredPython
     if (-not $pythonExe) {
         Remove-BrokenPython311Registry
@@ -173,7 +200,12 @@ try {
         )
         $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
         $pythonExe = Find-Python311 $preferredPython
-        if ($process.ExitCode -ne 0 -or -not $pythonExe) {
+        if ($process.ExitCode -ne 0 -or -not (Test-Path $preferredPython)) {
+            Write-Output "Python installer did not create the target runtime; falling back to portable Python package."
+            Install-PortablePython311 $pythonRoot $preferredPython
+            $pythonExe = Find-Python311 $preferredPython
+        }
+        if (-not $pythonExe) {
             throw "Python installation failed with exit code $($process.ExitCode)"
         }
         Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
@@ -183,13 +215,17 @@ try {
     $venvPython = Join-Path $venvRoot "Scripts\python.exe"
     if ((Test-Path $venvRoot) -and (Test-BrokenVirtualEnv $venvRoot)) {
         Write-State 16 "REPAIRING_VIRTUAL_ENV"
+        Remove-Item -LiteralPath $dependenciesMarker -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $venvRoot -Recurse -Force
     }
     if (-not (Test-Path $venvPython)) {
         Write-State 18 "CREATING_VIRTUAL_ENV"
+        Remove-Item -LiteralPath $dependenciesMarker -Force -ErrorAction SilentlyContinue
         & $pythonExe -m venv $venvRoot
         if ($LASTEXITCODE -ne 0) { throw "Failed to create Python virtual environment" }
     }
+
+    Remove-Item -LiteralPath $dependenciesMarker -Force -ErrorAction SilentlyContinue
 
     Write-State 24 "INSTALLING_CPU_ENGINE"
     Invoke-PipInstall $venvPython @("--upgrade", "pip") "Failed to upgrade pip"
@@ -203,6 +239,15 @@ try {
         $venvPython `
         @("-r", (Join-Path $BackendRoot "requirements.txt")) `
         "Failed to install FunASR dependencies"
+
+    Write-State 62 "VALIDATING_DEPENDENCIES"
+    & $venvPython -c "import funasr; import modelscope; import torch; import torchaudio; import imageio_ffmpeg; print('dependencies ok')"
+    if ($LASTEXITCODE -ne 0) { throw "FunASR dependencies validation failed" }
+    $dependencyState = @{
+        createdAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        python = $venvPython
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($dependenciesMarker, $dependencyState, $utf8)
 
     Write-State 68 "DOWNLOADING_MODELS"
     $env:MODELSCOPE_CACHE = $ModelsPath

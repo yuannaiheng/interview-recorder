@@ -16,7 +16,7 @@ test('uses the absolute Windows PowerShell executable path', () => {
   );
 });
 
-test('packaged runtime becomes ready only after Python and model marker exist', () => {
+test('packaged runtime becomes ready only after Python models and dependency marker exist', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-status-'));
   const paths = runtimePaths({
     appPath: 'C:\\app',
@@ -30,7 +30,27 @@ test('packaged runtime becomes ready only after Python and model marker exist', 
   fs.mkdirSync(paths.models, { recursive: true });
   fs.writeFileSync(paths.python, '');
   fs.writeFileSync(path.join(paths.models, 'models-ready.json'), '{}');
+  assert.equal(getRuntimeStatus(paths).ready, false);
+  fs.writeFileSync(path.join(paths.root, 'dependencies-ready.json'), '{}');
   assert.equal(getRuntimeStatus(paths).ready, true);
+});
+
+test('packaged runtime is not ready when FunASR dependencies have not been verified', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-missing-deps-'));
+  const paths = runtimePaths({
+    appPath: 'C:\\app',
+    resourcesPath: 'C:\\resources',
+    userDataPath,
+    homePath: userDataPath,
+    packaged: true
+  });
+  fs.mkdirSync(path.dirname(paths.python), { recursive: true });
+  fs.mkdirSync(paths.models, { recursive: true });
+  fs.writeFileSync(paths.python, '');
+  fs.writeFileSync(path.join(paths.models, 'models-ready.json'), '{}');
+
+  assert.equal(getRuntimeStatus(paths).ready, false);
+  assert.equal(getRuntimeStatus(paths).status, 'incomplete');
 });
 
 test('packaged runtime is not ready when virtualenv base Python is missing', () => {

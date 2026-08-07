@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.1.7
+
+- 本地转写环境现在必须通过 FunASR / ModelScope / Torch 依赖验证后，才会被客户端判定为可用
+- 安装或修复本地环境时会清理旧的依赖验证标记，避免坏掉的 `.venv` 被误认为已就绪
+- 修复 Python 文件存在但 FunASR 依赖缺失时，录音任务仍然启动转写并报 `python.exe ENOENT` 或依赖错误的问题
+
 ## 0.1.6
 
 - 修复 Windows Python 3.11 注册表指向临时 `.fresh-install-test` 目录时，本地转写环境会误判或安装失败的问题

@@ -61,6 +61,7 @@ function writeRuntimeState(statePath, value) {
 }
 
 function localizeRuntimeMessage(message) {
+  if (message === 'VALIDATING_DEPENDENCIES') return '正在验证 FunASR 本地依赖';
   return runtimeMessages[message] || message;
 }
 
@@ -105,9 +106,12 @@ function getRuntimeStatus(paths) {
   const state = readJson(paths.state);
   const pythonExists = fs.existsSync(paths.python);
   const baseAvailable = pythonExists && isVirtualEnvBaseAvailable(paths.python);
+  const modelReady = paths.development || fs.existsSync(path.join(paths.models, 'models-ready.json'));
+  const dependenciesReady = paths.development || fs.existsSync(path.join(paths.root, 'dependencies-ready.json'));
   const ready = fs.existsSync(paths.python)
     && baseAvailable
-    && (paths.development || fs.existsSync(path.join(paths.models, 'models-ready.json')));
+    && modelReady
+    && dependenciesReady;
   if (pythonExists && !baseAvailable) {
     return {
       ready: false,
@@ -124,6 +128,16 @@ function getRuntimeStatus(paths) {
       status: 'completed',
       progress: 100,
       message: '本地转写环境已就绪',
+      paths
+    };
+  }
+  if (pythonExists && baseAvailable && modelReady && !dependenciesReady) {
+    return {
+      ready: false,
+      status: 'incomplete',
+      progress: state?.progress || 0,
+      message: 'FunASR 本地依赖尚未验证，需要重新安装本地转写环境',
+      error: state?.error || null,
       paths
     };
   }
