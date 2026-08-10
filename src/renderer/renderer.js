@@ -171,6 +171,7 @@ function renderDetail(item) {
   const keepLogOpen = previousLogPanel?.open || false;
   const previousLogScroll = $('#transcriptionLog')?.scrollTop || 0;
   const segments = item.transcript?.segments || [];
+  const summary = item.transcript?.summary;
   elements.detailContent.innerHTML = `
     <div class="detail-hero">
       <div class="detail-top">
@@ -185,6 +186,7 @@ function renderDetail(item) {
         <div class="audio-box"><strong>系统声音 / 面试官</strong><audio controls src="${item.audioUrls.system}"></audio></div>
       </div>
     </div>
+    ${item.status === 'completed' ? `<div class="summary-panel"><div class="summary-head"><h3>AI 面试总结</h3><button id="regenerateSummaryButton" class="secondary">重新生成</button></div>${item.summaryError ? `<div class="error-box">${escapeHtml(item.summaryError)}</div>` : ''}${summary ? `<h4>面试概览</h4><p>${escapeHtml(summary.overview || '暂无')}</p><h4>关键问题</h4><ul>${(summary.keyQuestions || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('') || '<li>暂无</li>'}</ul><h4>回答亮点</h4><ul>${(summary.answerHighlights || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('') || '<li>暂无</li>'}</ul><h4>可改进点</h4><ul>${(summary.improvementSuggestions || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('') || '<li>暂无</li>'}</ul><h4>后续跟进</h4><ul>${(summary.followUps || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('') || '<li>暂无</li>'}</ul>` : '<p>尚未生成总结，请先配置 AI 总结。</p>'}</div>` : ''}
     <div class="transcript-panel">
       <h3>逐字稿</h3>
       ${item.status === 'transcribing' ? '<p>正在调用本地 FunASR 转写，请稍候……</p>' : ''}
@@ -231,6 +233,7 @@ function renderDetail(item) {
     await window.interviewAPI.retry(item.id);
     await loadInterviews();
   });
+  $('#regenerateSummaryButton')?.addEventListener('click', async () => { showToast('正在生成 AI 总结…'); await window.interviewAPI.summarize(item.id); await loadInterviews(); });
   $('#loadLogButton')?.addEventListener('click', async () => {
     await loadReadableLog(item.id, previousLogScroll);
   });
@@ -241,6 +244,22 @@ function renderDetail(item) {
   }
   requestAnimationFrame(() => window.scrollTo(0, previousPageScroll));
 }
+
+document.getElementById('aiSettingsButton')?.addEventListener('click', async () => {
+  const current = await window.interviewAPI.getAiSettings();
+  const enabled = confirm('是否启用 AI 总结？逐字稿文本将发送到你配置的 AI 服务。');
+  const endpoint = prompt('API 地址（OpenAI-compatible）', current.endpoint);
+  const model = prompt('模型名称', current.model);
+  const apiKey = prompt('API Key（留空保持不变）', '');
+  if (endpoint && model) await window.interviewAPI.setAiSettings({ enabled, endpoint, model, ...(apiKey ? { apiKey } : {}) });
+  showToast(enabled ? 'AI 总结已启用' : 'AI 总结已关闭');
+});
+document.getElementById('updateButton')?.addEventListener('click', async () => {
+  const button = document.getElementById('updateButton'); button.disabled = true; button.textContent = '检查中…';
+  try { const update = await window.interviewAPI.checkUpdate(); if (!update.available) showToast('当前已是最新版本'); else if (confirm(`发现新版本 v${update.version}，现在下载升级吗？`)) { button.textContent = '下载中…'; await window.interviewAPI.installUpdate(update.url); } }
+  catch (error) { showToast(error.message || '检查更新失败'); }
+  finally { button.disabled = false; button.textContent = '检查更新'; }
+});
 
 async function loadReadableLog(id, scrollTop = 0) {
   const log = await window.interviewAPI.getLog(id);

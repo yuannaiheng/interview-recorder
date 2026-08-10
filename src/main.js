@@ -1,6 +1,7 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, desktopCapturer, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, session, shell, safeStorage } = require('electron');
+const fs = require('node:fs');
 const log = require('electron-log/main');
 const { InterviewStore } = require('./store');
 const {
@@ -13,12 +14,40 @@ const {
   startBackgroundTranscription
 } = require('./transcription');
 const { getRuntimeStatus, runtimePaths, startRuntimeInstall } = require('./runtime');
+const { requestAiSummary, DEFAULT_ENDPOINT } = require('./ai-summary');
+const { checkForUpdate, downloadInstaller, launchInstaller } = require('./updater');
 
 let mainWindow;
 let store;
 let monitorHandle;
 let lastMonitorSignature = '';
 let runtime;
+let aiSettingsPath;
+let aiSettings = { enabled: false, endpoint: DEFAULT_ENDPOINT, model: 'gpt-4o-mini', apiKey: '' };
+
+function loadAiSettings() {
+  try { const saved = JSON.parse(fs.readFileSync(aiSettingsPath, 'utf8')); aiSettings = { ...aiSettings, ...saved }; } catch {}
+  if (aiSettings.apiKey && safeStorage.isEncryptionAvailable()) { try { aiSettings.apiKey = safeStorage.decryptString(Buffer.from(aiSettings.apiKey, 'base64')); } catch { aiSettings.apiKey = ''; } }
+}
+function saveAiSettings(next) {
+  aiSettings = { ...aiSettings, ...next };
+  const toSave = { ...aiSettings };
+  if (toSave.apiKey && safeStorage.isEncryptionAvailable()) toSave.apiKey = safeStorage.encryptString(toSave.apiKey).toString('base64');
+  fs.writeFileSync(aiSettingsPath, JSON.stringify(toSave, null, 2), 'utf8');
+}
+async function summarize(id) {
+  const item = store.get(id); if (!item?.transcript) return;
+  if (!item.transcript.segments?.length) return store.update(id, { transcript: { ...item.transcript, summary: await requestAiSummary({ transcript: item.transcript }) } });
+  if (!aiSettings.enabled) return;
+  try {
+    const summary = await requestAiSummary({ ...aiSettings, transcript: item.transcript });
+    store.update(id, { transcript: { ...item.transcript, summary } });
+    broadcast('interviews:changed');
+  } catch (error) {
+    store.update(id, { summaryError: error.message });
+    broadcast('interviews:changed');
+  }
+}
 
 function publicInterview(item) {
   if (!item) return null;
@@ -75,21 +104,25 @@ function synchronizeItem(item, { recover = false } = {}) {
   const job = readJob(item);
   if (job.transcript && job.state?.status === 'completed') {
     if (item.status !== 'completed' || !item.transcript) {
-      return store.update(item.id, {
+      const updated = store.update(item.id, {
         status: 'completed',
         transcript: job.transcript,
         error: null
       });
+      summarize(item.id);
+      return updated;
     }
+    if (!item.transcript.summary && aiSettings.enabled) summarize(item.id);
     return item;
   }
   if (job.state?.status === 'failed') {
     if (recover && isRecoverableStartupFailure(job.state)) return transcribe(item.id, { force: true });
     if (item.status !== 'failed' || item.error !== job.state.error) {
-      return store.update(item.id, {
+      const updated = store.update(item.id, {
         status: 'failed',
         error: job.state.error || '转写失败，请查看任务日志'
       });
+      return updated;
     }
     return item;
   }
@@ -136,6 +169,17 @@ function registerHandlers() {
   });
   ipcMain.handle('runtime:status', () => getRuntimeStatus(runtime));
   ipcMain.handle('runtime:install', () => startRuntimeInstall(runtime));
+  ipcMain.handle('ai:get-settings', () => ({ ...aiSettings, apiKey: aiSettings.apiKey ? '********' : '' }));
+  ipcMain.handle('ai:set-settings', (_event, next) => { saveAiSettings(next); return { ...aiSettings, apiKey: aiSettings.apiKey ? '********' : '' }; });
+  ipcMain.handle('ai:summarize', (_event, id) => summarize(id).then(() => publicInterview(store.get(id))));
+  ipcMain.handle('app:check-update', () => checkForUpdate({ repo: 'yuannaiheng/interview-recorder', currentVersion: app.getVersion() }));
+  ipcMain.handle('app:install-update', async (_event, url) => {
+    const target = path.join(app.getPath('temp'), `InterviewRecorder-update-${Date.now()}.exe`);
+    await downloadInstaller(url, target);
+    launchInstaller(target);
+    setTimeout(() => app.quit(), 500);
+    return true;
+  });
   ipcMain.handle('recording:save', async (_event, payload) => {
     const item = store.create(payload);
     broadcast('interviews:changed');
@@ -174,6 +218,8 @@ app.whenReady().then(() => {
     homePath: app.getPath('home'),
     packaged: app.isPackaged
   });
+  aiSettingsPath = path.join(app.getPath('userData'), 'ai-settings.json');
+  loadAiSettings();
 
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(['media', 'display-capture'].includes(permission));

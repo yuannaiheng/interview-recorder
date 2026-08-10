@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld('interviewAPI', {
   openDataFolder: () => ipcRenderer.invoke('app:open-data-folder'),
   runtimeStatus: () => ipcRenderer.invoke('runtime:status'),
   installRuntime: () => ipcRenderer.invoke('runtime:install'),
+  getAiSettings: () => ipcRenderer.invoke('ai:get-settings'),
+  setAiSettings: (settings) => ipcRenderer.invoke('ai:set-settings', settings),
+  summarize: (id) => ipcRenderer.invoke('ai:summarize', id),
+  checkUpdate: () => ipcRenderer.invoke('app:check-update'),
+  installUpdate: (url) => ipcRenderer.invoke('app:install-update', url),
   onChanged: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('interviews:changed', listener);
